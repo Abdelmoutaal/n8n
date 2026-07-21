@@ -15,7 +15,7 @@ services:
       retries: 10
 
   n8n:
-    image: n8nio/n8n:latest
+    build: .
     restart: unless-stopped
     depends_on:
       db:
@@ -34,7 +34,5 @@ services:
       WEBHOOK_URL: ${WEBHOOK_URL}
       GENERIC_TIMEZONE: ${TZ:-Africa/Algiers}
       TZ: ${TZ:-Africa/Algiers}
-    user: root
-    command: ["sh", "-c", "chown -R node:node /home/node/.n8n && exec n8n start"]
     volumes:
       - /data/n8n/data:/home/node/.n8n
