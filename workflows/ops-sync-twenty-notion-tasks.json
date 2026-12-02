@@ -1,0 +1,218 @@
+{
+  "name": "[Ops] Sync Twenty <> Notion tasks",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "minutes", "minutesInterval": 5 }] }
+      },
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "name": "Every 5 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "url": "https://crm.digitalstratify.co/rest/tasks",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "filter", "value": "=updatedAt[gte]:\"{{ $now.minus({ minutes: 15 }).toUTC().toISO() }}\"" },
+            { "name": "limit", "value": "200" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000002",
+      "name": "Twenty: tasks updated (15 min)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, -120],
+      "credentials": { "httpHeaderAuth": { "id": "mBoNWqZv2VAIv3q3", "name": "Header Auth account" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Keep only Anes's tasks. One item per Twenty task.\nconst ANES = 'd9e75775-853a-4ccd-b170-00c7dafe78a1';\nconst BASE = 'https://crm.digitalstratify.co/object/task/';\nconst tasks = ($input.first().json.data || {}).tasks || [];\nreturn tasks\n  .filter(t => !t.deletedAt && t.assigneeId === ANES)\n  .map(t => ({ json: {\n    twentyId: t.id,\n    title: t.title || '(sans titre)',\n    status: t.status,\n    dueAt: t.dueAt || null,\n    sourceUrl: BASE + t.id,\n  } }));"
+      },
+      "id": "a1000000-0000-4000-8000-000000000003",
+      "name": "Prepare Twenty tasks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, -120]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.notion.com/v1/databases/d86ce16acc1248ab9821931e867ca30e/query",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Notion-Version", "value": "2022-06-28" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ page_size: 1, filter: { property: 'Lien source', url: { equals: $json.sourceUrl } } }) }}",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000004",
+      "name": "Notion: find mirror page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, -120],
+      "credentials": { "notionApi": { "id": "aYDtv3vwi8UqBg9k", "name": "Notion account" } }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Decide what to do in Notion for this Twenty task.\nconst t = $('Prepare Twenty tasks').item.json;\nconst page = ($json.results || [])[0];\nconst notionStatus = page ? page.properties.Status.status?.name : null;\nlet op = 'skip';\nif (!page && t.status !== 'DONE') op = 'create';\nelse if (page && t.status === 'DONE' && !['Done', 'Archived'].includes(notionStatus)) op = 'close';\nreturn { json: { ...t, op, pageId: page ? page.id : null } };"
+      },
+      "id": "a1000000-0000-4000-8000-000000000005",
+      "name": "Decide",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, -120]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "typeValidation": "strict", "version": 2 },
+                "conditions": [{ "leftValue": "={{ $json.op }}", "rightValue": "create", "operator": { "type": "string", "operation": "equals" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "create"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "typeValidation": "strict", "version": 2 },
+                "conditions": [{ "leftValue": "={{ $json.op }}", "rightValue": "close", "operator": { "type": "string", "operation": "equals" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "close"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000006",
+      "name": "Create or close",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [1200, -120]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.notion.com/v1/pages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Notion-Version", "value": "2022-06-28" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ parent: { database_id: 'd86ce16acc1248ab9821931e867ca30e' }, properties: { Name: { title: [{ text: { content: $json.title } }] }, Status: { status: { name: 'Not Started' } }, 'Lien source': { url: $json.sourceUrl } }, children: $json.dueAt ? [{ object: 'block', type: 'paragraph', paragraph: { rich_text: [{ text: { content: 'Deadline: ' + $json.dueAt.slice(0, 10) + ' (from Twenty)' } }] } }] : [] }) }}",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000007",
+      "name": "Notion: create mirror",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1440, -200],
+      "credentials": { "notionApi": { "id": "aYDtv3vwi8UqBg9k", "name": "Notion account" } }
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.notion.com/v1/pages/{{ $json.pageId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Notion-Version", "value": "2022-06-28" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: { Status: { status: { name: 'Done' } } } }) }}",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000008",
+      "name": "Notion: mark Done",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1440, -40],
+      "credentials": { "notionApi": { "id": "aYDtv3vwi8UqBg9k", "name": "Notion account" } }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.notion.com/v1/databases/d86ce16acc1248ab9821931e867ca30e/query",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Notion-Version", "value": "2022-06-28" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ page_size: 100, filter: { and: [ { property: 'Status', status: { equals: 'Done' } }, { property: 'Lien source', url: { contains: '/object/task/' } }, { timestamp: 'last_edited_time', last_edited_time: { on_or_after: $now.minus({ minutes: 15 }).toUTC().toISO() } } ] } }) }}",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000009",
+      "name": "Notion: Done recently (Twenty-linked)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 160],
+      "credentials": { "notionApi": { "id": "aYDtv3vwi8UqBg9k", "name": "Notion account" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item per Twenty task id to close.\nconst pages = $input.first().json.results || [];\nreturn pages\n  .map(p => (p.properties['Lien source']?.url || '').split('/object/task/')[1])\n  .filter(Boolean)\n  .map(id => ({ json: { twentyId: id.split(/[?#/]/)[0] } }));"
+      },
+      "id": "a1000000-0000-4000-8000-000000000010",
+      "name": "Extract Twenty ids",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 160]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://crm.digitalstratify.co/rest/tasks/{{ $json.twentyId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"status\": \"DONE\" }",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000011",
+      "name": "Twenty: mark DONE",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 160],
+      "credentials": { "httpHeaderAuth": { "id": "mBoNWqZv2VAIv3q3", "name": "Header Auth account" } }
+    }
+  ],
+  "connections": {
+    "Every 5 min": {
+      "main": [[
+        { "node": "Twenty: tasks updated (15 min)", "type": "main", "index": 0 },
+        { "node": "Notion: Done recently (Twenty-linked)", "type": "main", "index": 0 }
+      ]]
+    },
+    "Twenty: tasks updated (15 min)": { "main": [[{ "node": "Prepare Twenty tasks", "type": "main", "index": 0 }]] },
+    "Prepare Twenty tasks": { "main": [[{ "node": "Notion: find mirror page", "type": "main", "index": 0 }]] },
+    "Notion: find mirror page": { "main": [[{ "node": "Decide", "type": "main", "index": 0 }]] },
+    "Decide": { "main": [[{ "node": "Create or close", "type": "main", "index": 0 }]] },
+    "Create or close": {
+      "main": [
+        [{ "node": "Notion: create mirror", "type": "main", "index": 0 }],
+        [{ "node": "Notion: mark Done", "type": "main", "index": 0 }]
+      ]
+    },
+    "Notion: Done recently (Twenty-linked)": { "main": [[{ "node": "Extract Twenty ids", "type": "main", "index": 0 }]] },
+    "Extract Twenty ids": { "main": [[{ "node": "Twenty: mark DONE", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1", "timezone": "Europe/Paris" }
+}

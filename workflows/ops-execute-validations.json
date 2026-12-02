@@ -1,0 +1,71 @@
+{
+  "name": "[Ops] Execute Notion validations",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "minutes", "minutesInterval": 2 }] }
+      },
+      "id": "b2000000-0000-4000-8000-000000000001",
+      "name": "Every 2 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.notion.com/v1/databases/d86ce16acc1248ab9821931e867ca30e/query",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Notion-Version", "value": "2022-06-28" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ page_size: 100, filter: { and: [ { property: 'Status', status: { equals: 'À valider' } }, { property: 'Décision', select: { is_not_empty: true } } ] } }) }}",
+        "options": {}
+      },
+      "id": "b2000000-0000-4000-8000-000000000002",
+      "name": "Notion: decided items",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [240, 0],
+      "credentials": { "notionApi": { "id": "aYDtv3vwi8UqBg9k", "name": "Notion account" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Map each decision to the new Status. Claude actions are left for the morning routine.\nconst pages = $input.first().json.results || [];\nconst out = [];\nfor (const p of pages) {\n  const decision = p.properties['Décision']?.select?.name || '';\n  const action = p.properties['Action']?.select?.name || '';\n  let status = null;\n  if (decision.startsWith('❌') || decision.startsWith('🔕')) status = 'Archived';\n  else if (decision.startsWith('✅') && action === 'Fermer') status = 'Done';\n  else if (decision.startsWith('✅') && action === 'Archiver') status = 'Archived';\n  if (status) out.push({ json: { pageId: p.id, status, decision, action } });\n}\nreturn out;"
+      },
+      "id": "b2000000-0000-4000-8000-000000000003",
+      "name": "Map decision to status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.notion.com/v1/pages/{{ $json.pageId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Notion-Version", "value": "2022-06-28" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: { Status: { status: { name: $json.status } } } }) }}",
+        "options": {}
+      },
+      "id": "b2000000-0000-4000-8000-000000000004",
+      "name": "Notion: apply status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 0],
+      "credentials": { "notionApi": { "id": "aYDtv3vwi8UqBg9k", "name": "Notion account" } }
+    }
+  ],
+  "connections": {
+    "Every 2 min": { "main": [[{ "node": "Notion: decided items", "type": "main", "index": 0 }]] },
+    "Notion: decided items": { "main": [[{ "node": "Map decision to status", "type": "main", "index": 0 }]] },
+    "Map decision to status": { "main": [[{ "node": "Notion: apply status", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1", "timezone": "Europe/Paris" }
+}
