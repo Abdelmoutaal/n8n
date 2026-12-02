@@ -1,0 +1,27 @@
+name: Deploy n8n workflows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'workflows/**'
+      - 'scripts/deploy-workflows.mjs'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-n8n-workflows
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Push workflows to n8n
+        env:
+          N8N_URL: https://flow.digitalstratify.co
+          N8N_API_KEY: ${{ secrets.N8N_API_KEY }}
+        run: node scripts/deploy-workflows.mjs
