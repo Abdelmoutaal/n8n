@@ -22,5 +22,5 @@ Setup once: add the repo secret `N8N_API_KEY` (n8n > Settings > n8n API).
 
 | File | What it does |
 |---|---|
-| `ops-sync-twenty-notion-tasks.json` | Every 5 min. Twenty tasks assigned to Anes get a mirror page in the Notion Backlog (`Lien source` = Twenty task URL). A task closed on one side is closed on the other. |
+| `ops-sync-twenty-notion-tasks.json` | Every 5 min. Twenty tasks assigned to Anes (or unassigned) get a mirror page in the Notion Backlog (`Lien source` = Twenty task URL). A task closed on one side is closed on the other. |
 | `ops-execute-validations.json` | Every 2 min. Backlog rows in `À valider` with a `Décision`: ❌ or 🔕 → Archived; ✅ + Action `Fermer` → Done; ✅ + Action `Archiver` → Archived; ✅ + Action `Claude` is left for the morning routine. |
